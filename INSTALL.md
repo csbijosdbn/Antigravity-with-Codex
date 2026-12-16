@@ -33,7 +33,7 @@ Windows PowerShell（先安装 `pwsh`、Node.js、Python）：
 ```powershell
 $installer = Join-Path ([IO.Path]::GetTempPath()) ('antigravity-install-' + [guid]::NewGuid().ToString('N') + '.ps1')
 Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/csbijosdbn/Antigravity-with-Codex/main/install.ps1' -OutFile $installer
-& $installer
+pwsh -NoProfile -ExecutionPolicy Bypass -File $installer
 ```
 
 macOS/Linux（还需 `curl` 和 `unzip`）：
