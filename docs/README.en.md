@@ -1,3 +1,5 @@
+> Current distribution: [csbijosdbn/Antigravity-with-Codex](https://github.com/csbijosdbn/Antigravity-with-Codex). Follow [INSTALL.md](../INSTALL.md) for installation and remote setup.
+
 <p align="center">
   <img src="./assets/logo.svg" width="112" height="112" alt="antigravity-codex logo" />
 </p>
@@ -51,8 +53,8 @@
 
 **macOS / Linux:**
 ```bash
-git clone https://github.com/agy-codex/antigravity-codex.git
-cd antigravity-codex
+git clone https://github.com/csbijosdbn/Antigravity-with-Codex.git
+cd Antigravity-with-Codex
 ./plugin/install.sh --dry-run   # optional: preview planned changes first
 ./plugin/install.sh
 # Health check:
@@ -62,8 +64,8 @@ cd antigravity-codex
 
 **Windows (PowerShell 7+ / `pwsh`):**
 ```powershell
-git clone https://github.com/agy-codex/antigravity-codex.git
-cd antigravity-codex
+git clone https://github.com/csbijosdbn/Antigravity-with-Codex.git
+cd Antigravity-with-Codex
 .\plugin\install.ps1 -DryRun    # optional: preview planned changes first
 .\plugin\install.ps1
 # Health check:

@@ -11,6 +11,38 @@ CODEX_DIR="${CODEX_HOME:-${HOME}/.codex}"
 CONFIG_FILE="${CODEX_DIR}/config.toml"
 CACHE_FILE="${CODEX_DIR}/models_cache.json"
 
+# Shared remote strategy runs before any local cd, test -d, or CLI lookup.
+if command -v node >/dev/null 2>&1; then
+  remote_rc=0
+  node "${SCRIPT_DIR}/remote-runner.mjs" "$@" || remote_rc=$?
+  if [[ "$remote_rc" != 200 ]]; then exit "$remote_rc"; fi
+else
+  if [[ " $* " == *remote://* || " $* " == *--project-key* ]]; then
+    echo "ERROR: Node.js is required for remote project execution." >&2
+    exit 127
+  fi
+  # Preserve Node-free local workflows; inspect only a requested binding.
+  if [[ -f "${CODEX_DIR}/antigravity-codex-status.json" ]] && [[ " $* " == *--conv-id* || " $* " == *--run-id* || -n "${CODEX_CONV_ID:-}" ]]; then
+    binding_kind=""
+    if command -v python3 >/dev/null 2>&1; then
+      binding_kind="$(python3 - "${CODEX_DIR}/antigravity-codex-status.json" "$@" <<'PY_REMOTE_BINDING'
+import json, os, sys
+args = sys.argv[2:]
+conv = os.environ.get('CODEX_CONV_ID', '')
+for flag in ('--conv-id', '--run-id', '--sync-run-id'):
+    if flag in args and args.index(flag) + 1 < len(args): conv = args[args.index(flag) + 1]
+with open(sys.argv[1], encoding='utf-8-sig') as f: entry = json.load(f).get('runs', {}).get(conv, {})
+print(entry.get('projectKind', '') if entry.get('status') != 'exited' else '')
+PY_REMOTE_BINDING
+)"
+    elif grep -Eq '"projectKind"[[:space:]]*:[[:space:]]*"remote"' "${CODEX_DIR}/antigravity-codex-status.json"; then
+      binding_kind="remote"
+    fi
+    if [[ "$binding_kind" == remote ]]; then echo "ERROR: Node.js is required for remote project execution." >&2; exit 127; fi
+  fi
+fi
+
+
 usage() {
   cat <<'EOF' >&2
 Usage:
@@ -246,6 +278,7 @@ if (turns > 0) console.log(`tokens: input=${inp} (cached=${cached}) output=${out
 }
 
 emit_projects() {
+  if command -v node >/dev/null 2>&1; then node "${SCRIPT_DIR}/remote-runner.mjs" --list-remote; fi
   local state_db="${CODEX_DIR}/state_5.sqlite"
   if [[ ! -f "$state_db" ]]; then
     return 0

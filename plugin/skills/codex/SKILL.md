@@ -10,6 +10,14 @@ description: >-
 
 ---
 
+## 远程项目分支（优先于下面的本地目录步骤）
+
+- 表单携带 `项目类型="remote"` 或工作区以 `remote://` 开头时，工作区参数必须原样使用该项目 key（包含主机标识），不得替换成 `/home/...` 后对其执行本机目录校验、`cd`、`Push-Location` 或本地文件读取。
+- 控制台已同步时沿用现有绑定；未同步时调用 `set-status`，工作区传 key，带当前对话的 `--run-id / -RunId`。随后 `execute / review / resume` 均传 key 和 `--conv-id / -ConvId`；远端会话续聊使用明确的 `--session / -Session`。
+- 远端历史没有导入本机。不要调用本地 `show-session` 或声称已继承历史正文；远端 Codex 的 `resume` 才会加载远端会话。
+- SSH 连接失败、CLI 缺失、认证或写锁错误应如实报告，不降级本机执行，不自动关闭桌面、不调用本机 queue 或 fork。远程 fork、worktree、图片、schema、base、共享目录初始化目前明确拒绝。
+- 输入任务书/输出摘要是本机文件，项目文件在远端。远程 CLI/SSH 配置和限制见插件仓库 `docs/REMOTE_PROJECTS.md`。`antigravity-only` 仍禁止调用 Codex，也不表示本机工具能访问远端文件。
+
 ## Phase 0：右侧 Codex 控制台动态选单与一步同步
 
 1. **右侧动态选单优先（不再在左侧弹繁琐的 `ask_question` 卡片）**：

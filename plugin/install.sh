@@ -96,6 +96,9 @@ if [[ "$SYMLINK" == "1" ]]; then
     "sidecars/codex-console/index.html" \
     "skills/codex/scripts/run-codex.sh" \
     "skills/codex/scripts/run-codex.ps1" \
+    "skills/codex/scripts/remote-runner.mjs" \
+    "skills/codex/scripts/remote-projects.mjs" \
+    "skills/codex/scripts/project-catalog.py" \
     "skills/codex/scripts/telemetry-hook.mjs"; do
     if [[ -f "${SRC_PLUGIN_DIR}/${REL_FILE}" ]]; then
       rm -f "${STAGE_DIR}/${REL_FILE}"

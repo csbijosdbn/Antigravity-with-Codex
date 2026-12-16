@@ -2,6 +2,17 @@
 
 All notable changes to `antigravity-codex` are documented in this file.
 
+## [1.5.0] - 2026-12-16
+
+### Added
+- Codex remote project catalog, host-scoped identity and SSH execution for execute/review/resume.
+- Remote connection configuration, events/stderr forwarding, session binding and readable error states.
+- Independent repository installation guide for Antigravity and cross-platform root bootstrap installers.
+- Remote workflow tests and browser verification artifacts; original local runner kept compatible.
+
+### Limitations
+- Real SSH/remote Codex integration still requires user environment validation. Remote Diff, fork and confirmed cancellation are not implemented.
+
 ## [1.4.0] - 2026-12-01
 
 ### Added

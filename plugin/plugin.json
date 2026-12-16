@@ -1,8 +1,8 @@
 {
   "name": "codex-collaborator",
   "displayName": "Antigravity × Codex 协同 (/codex)",
-  "description": "让 Gemini (Antigravity) 聊需求、定方案、把关，GPT (Codex) 改代码、跑测试。平时不打扰，敲 /codex 即可直接接续 Codex 老项目与历史对话（也可选择「仅用 Antigravity」，导入 Codex 历史并转交 Antigravity 继续，不耗 Codex 额度），一个窗口搞定。",
-  "version": "1.4.0",
+  "description": "在 Antigravity 中通过 /codex 选择本地或远程 Codex 项目；支持 SSH 远程执行、会话续聊、实时日志和本地工作流。",
+  "version": "1.5.0",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "/codex",

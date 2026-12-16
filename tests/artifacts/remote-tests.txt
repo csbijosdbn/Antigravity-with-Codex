@@ -1,0 +1,57 @@
+✔ desktop catalog preserves remote metadata, host identity and local sessions (101.3536ms)
+✔ global SQLite settings override JSON, even without local DB (146.0432ms)
+✔ malformed override blocks execution instead of guessing a host (283.7865ms)
+✔ SSH options preserve host verification, noninteractive auth and option boundaries (94.781ms)
+✔ local dispatch remains local; remote unsupported features fail closed (0.4875ms)
+✔ PowerShell routes a remote key before checking local workspace/CLI (548.9778ms)
+diagnostic on stderr
+Remote finished 中文
+Artifacts: <TEMP>/codex-remote-test-kZdkEK\result.md
+Events: <TEMP>/codex-remote-test-kZdkEK\result.events.jsonl
+Stderr: <TEMP>/codex-remote-test-kZdkEK\result.log
+diagnostic on stderr
+Remote finished 中文
+Artifacts: <TEMP>/codex-remote-test-kZdkEK\result.md
+Events: <TEMP>/codex-remote-test-kZdkEK\result.events.jsonl
+Stderr: <TEMP>/codex-remote-test-kZdkEK\result.log
+diagnostic on stderr
+Remote finished 中文
+Artifacts: <TEMP>/codex-remote-test-kZdkEK\review.md
+Events: <TEMP>/codex-remote-review-XRgWDi\last_message.events.jsonl
+Stderr: <TEMP>/codex-remote-review-XRgWDi\last_message.log
+✔ remote process streams events/stderr, persists summary and resumes the same host session (629.7925ms)
+/usr/bin/bash: line 2: cd: /definitely/missing/codex-test: No such file or directory
+REMOTE_WORKSPACE: directory missing or inaccessible
+远端 Codex 执行失败 (exit 72)；检查远端路径、CLI 依赖及 codex login 状态。
+/usr/bin/bash: line 2: cd: /definitely/missing/codex-test: No such file or directory
+REMOTE_WORKSPACE: directory missing or inaccessible
+
+Artifacts: <TEMP>/codex-remote-qkkM2o\last_message.md
+Events: <TEMP>/codex-remote-qkkM2o\last_message.events.jsonl
+Stderr: <TEMP>/codex-remote-qkkM2o\last_message.log
+REMOTE_DEPENDENCY: Codex CLI missing from remote PATH; configure codexBin
+远端 Codex 执行失败 (exit 127)；检查远端路径、CLI 依赖及 codex login 状态。
+REMOTE_DEPENDENCY: Codex CLI missing from remote PATH; configure codexBin
+
+Artifacts: <TEMP>/codex-remote-4e21zP\last_message.md
+Events: <TEMP>/codex-remote-4e21zP\last_message.events.jsonl
+Stderr: <TEMP>/codex-remote-4e21zP\last_message.log
+401 authentication failed: run codex login远端 Codex 执行失败 (exit 1)；检查远端路径、CLI 依赖及 codex login 状态。
+401 authentication failed: run codex login
+Artifacts: <TEMP>/codex-remote-hrO9ox\last_message.md
+Events: <TEMP>/codex-remote-hrO9ox\last_message.events.jsonl
+Stderr: <TEMP>/codex-remote-hrO9ox\last_message.log
+Permission denied (publickey)SSH 连接失败或中断：请检查主机、known_hosts、密钥/agent 和网络。远端任务是否仍运行需在远端确认。
+Permission denied (publickey)
+Artifacts: <TEMP>/codex-remote-PYchmE\last_message.md
+Events: <TEMP>/codex-remote-PYchmE\last_message.events.jsonl
+Stderr: <TEMP>/codex-remote-PYchmE\last_message.log
+✔ remote path, dependency, authentication and network failures retain exit codes and error states (572.6593ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2538.5028

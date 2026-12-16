@@ -1,4 +1,4 @@
-#!/usr/bin/env pwsh
+﻿#!/usr/bin/env pwsh
 <#
 .SYNOPSIS
   One-command installer for antigravity-codex on Windows (PowerShell).
@@ -79,6 +79,9 @@ try {
       "sidecars\codex-console\index.html",
       "skills\codex\scripts\run-codex.sh",
       "skills\codex\scripts\run-codex.ps1",
+      "skills\codex\scripts\remote-runner.mjs",
+      "skills\codex\scripts\remote-projects.mjs",
+      "skills\codex\scripts\project-catalog.py",
       "skills\codex\scripts\telemetry-hook.mjs"
     )
     foreach ($rel in $linkTargets) {

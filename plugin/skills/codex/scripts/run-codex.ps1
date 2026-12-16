@@ -1,4 +1,4 @@
-#!/usr/bin/env pwsh
+﻿#!/usr/bin/env pwsh
 <#
 .SYNOPSIS
   Windows PowerShell runner for the Google Antigravity x OpenAI Codex workflow.
@@ -30,6 +30,8 @@ param(
 
   [Parameter(Mandatory = $false)]
   [string]$Session = "",
+
+  [string]$ProjectKey = "",
 
   [Parameter(Mandatory = $false)]
   [string]$Model = "",
@@ -98,6 +100,30 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# Dispatch before any local workspace validation, CLI lookup or Push-Location.
+$remoteHelper = Join-Path $PSScriptRoot "remote-runner.mjs"
+$nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+if ($nodeCmd) {
+  $remoteArgs = @{}
+  foreach ($item in $PSBoundParameters.GetEnumerator()) {
+    $remoteArgs[$item.Key] = if ($item.Value -is [System.Management.Automation.SwitchParameter]) { [bool]$item.Value } else { $item.Value }
+  }
+  $encodedArgs = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($remoteArgs | ConvertTo-Json -Depth 5 -Compress)))
+  & $nodeCmd.Source $remoteHelper --powershell $encodedArgs
+  if ($LASTEXITCODE -ne 200) { exit $LASTEXITCODE }
+} else {
+  $needsRemoteNode = $ProjectKey -or $WorkspaceDir.StartsWith('remote://')
+  $remoteConv = if ($ConvId) { $ConvId } elseif ($RunId) { $RunId } else { $env:CODEX_CONV_ID }
+  $remoteHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+  $remoteStatus = Join-Path $remoteHome 'antigravity-codex-status.json'
+  if ($remoteConv -and (Test-Path -LiteralPath $remoteStatus)) {
+    $remoteStore = Get-Content -LiteralPath $remoteStatus -Raw -Encoding UTF8 | ConvertFrom-Json
+    $remoteBinding = $remoteStore.runs.$remoteConv
+    $needsRemoteNode = $needsRemoteNode -or ($remoteBinding.projectKind -eq 'remote' -and $remoteBinding.status -ne 'exited')
+  }
+  if ($needsRemoteNode) { throw "Node.js is required for remote project execution." }
+}
+
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $OutputEncoding = $utf8NoBom
 [Console]::InputEncoding = $utf8NoBom
@@ -195,6 +221,7 @@ function Get-UsageFromJsonl([string]$EventsPath) {
 }
 
 function Get-CodexProjectLines {
+  if ($nodeCmd) { & $nodeCmd.Source $remoteHelper --list-remote }
   $stateDb = Join-Path $codexDir "state_5.sqlite"
   if (-not (Test-Path -LiteralPath $stateDb)) { return @() }
   $pyCmd = Get-Command python -ErrorAction SilentlyContinue

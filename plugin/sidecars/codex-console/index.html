@@ -2184,6 +2184,7 @@
           : (sidShort ? '<span class="mono">' + esc(sidShort) + '</span>' : "新建对话");
         const projDisplay = st.project_name || st.project || st.workspace;
         projectKv.innerHTML =
+          (st.projectKind === "remote" ? '<span class="k">远程 SSH</span><span class="v">' + esc((st.remote_target || st.hostId || "") + " · " + st.workspace + " · " + (st.connection?.message || "未连接")) + '</span>' : "") +
           '<span class="k">项目</span><span class="v" title="' + esc(st.workspace || "") + '">' + esc(projDisplay) + '</span>' +
           '<span class="k">会话</span><span class="v kv-session-wrap" title="' + esc(st.session_id || "") + '">' +
             '<span class="kv-session-text">' + sessionDisplay + '</span>' +
@@ -2241,7 +2242,7 @@
       const canShowDiff = blocks.length > 0 || !!st.workspace;
       if (canShowDiff) {
         diffDetails.style.display = "block";
-        diffDetails.dataset.workspace = st.workspace || "";
+        diffDetails.dataset.workspace = st.project_key || st.workspace || "";
         diffDetails.dataset.cacheKey = (st.workspace || "") + "|" + (st.updated_at || st.finished_at || 0);
         diffDetails.dataset.fallback = fallbackText;
         if (!diffDetails.open) {
@@ -2430,7 +2431,8 @@
         if (convKey) qs.push("conv=" + encodeURIComponent(convKey));
         if (st.workspace) qs.push("workspace=" + encodeURIComponent(st.workspace));
         const res = await fetcher("/api/rename?" + qs.join("&"), { method: "POST" });
-        const payload = (res && res.ok) ? await res.json() : null;
+        const payload = res ? await res.json() : null;
+        if (isRemote && (!res.ok || !payload.ok)) throw new Error(payload?.error || "远程项目绑定失败");
         if (payload && payload.ok) {
           st.session_title = payload.title || val;
         }
@@ -2722,22 +2724,23 @@
 
     for (let i = 0; i < projects.length; i++) {
       const p = projects[i];
+      const projectKey = p.key || p.path;
       const pSessions = Array.isArray(p.sessions) ? p.sessions : [];
-      const isOpen = !!cfgExpandedGroups[p.path];
-      const hasSel = (cfgState.projectValue === p.path);
-      const newChatActive = (cfgState.projectValue === p.path && !cfgState.sessionId) ? " active" : "";
+      const isOpen = !!cfgExpandedGroups[projectKey];
+      const hasSel = (cfgState.projectValue === projectKey);
+      const newChatActive = (cfgState.projectValue === projectKey && !cfgState.sessionId) ? " active" : "";
       let childrenBlock = "";
       if (isOpen) {
         const itemsHtml = [
-          '<button type="button" class="cfg-session-item' + newChatActive + '" data-kind="proj-new" data-path="' + esc(p.path) + '" data-name="' + esc(p.name) + '">' +
+          '<button type="button" class="cfg-session-item' + newChatActive + '" data-kind="proj-new" data-path="' + esc(projectKey) + '" data-name="' + esc(p.name) + '">' +
             '<span class="cfg-session-title">+ 新建对话</span>' +
           '</button>'
         ];
         for (let j = 0; j < pSessions.length; j++) {
           const s = pSessions[j];
-          const sActive = (cfgState.projectValue === p.path && cfgState.sessionId === s.id) ? " active" : "";
+          const sActive = (cfgState.projectValue === projectKey && cfgState.sessionId === s.id) ? " active" : "";
           itemsHtml.push(
-            '<button type="button" class="cfg-session-item' + sActive + '" data-kind="proj-session" data-path="' + esc(p.path) + '" data-name="' + esc(p.name) + '" data-sid="' + esc(s.id) + '" data-title="' + esc(s.title || s.id) + '" data-cwd="' + esc(s.cwd || p.path) + '" title="' + esc(s.title || s.id) + '">' +
+            '<button type="button" class="cfg-session-item' + sActive + '" data-kind="proj-session" data-path="' + esc(projectKey) + '" data-name="' + esc(p.name) + '" data-sid="' + esc(s.id) + '" data-title="' + esc(s.title || s.id) + '" data-cwd="' + esc(s.cwd || projectKey) + '" title="' + esc(s.title || s.id) + '">' +
               '<span class="cfg-session-title">' + esc(s.title || s.id) + '</span>' +
               (s.time ? ('<span class="cfg-session-time">' + esc(s.time) + '</span>') : '') +
             '</button>'
@@ -2747,10 +2750,10 @@
       }
       html.push(
         '<div class="cfg-group">' +
-          '<button type="button" class="cfg-group-head' + (hasSel ? " has-sel" : "") + '" data-kind="toggle-project" data-path="' + esc(p.path) + '" data-name="' + esc(p.name) + '">' +
+          '<button type="button" class="cfg-group-head' + (hasSel ? " has-sel" : "") + '" data-kind="toggle-project" data-path="' + esc(projectKey) + '" data-name="' + esc(p.name) + '">' +
             '<span class="cfg-arrow">' + (isOpen ? '▾' : '▸') + '</span>' +
             folderIco +
-            '<span class="cfg-session-title">' + esc(p.name) + '</span>' +
+            '<span class="cfg-session-title">' + esc(p.name) + '<small style="display:block;white-space:normal;overflow-wrap:anywhere;opacity:.75">' + esc(p.projectKind === 'remote' ? ('远程 · ' + (p.remote.target || p.hostId || '未配置') + ' · ' + p.path + ' · ' + p.connection.message) : ('本地 · ' + p.path)) + '</small></span>' +
             '<span class="cfg-group-badge">' + pSessions.length + ' 条</span>' +
           '</button>' +
           childrenBlock +
@@ -2961,7 +2964,7 @@
         try { opts = await res.json(); } catch (_) {}
       }
       const hasLiveData = !!(opts && typeof opts === "object" && (Array.isArray(opts.projects) || Array.isArray(opts.models)));
-      if (staleHint) staleHint.style.display = hasLiveData ? "none" : "block";
+      if (staleHint) { staleHint.style.display = hasLiveData && !opts.error ? "none" : "block"; if (opts?.error) staleHint.textContent = opts.error; }
       cfgOptionsCache = hasLiveData ? opts : { defaults: {}, models: [], efforts: [], projects: [], unassigned: [] };
 
       const def = cfgOptionsCache.defaults || {};
@@ -2978,12 +2981,12 @@
       const curSt = lastData && lastData.state;
       if (curSt && curSt.status !== "exited") {
         if (curSt.workspace) {
-          const hitProj = (cfgOptionsCache.projects || []).find(function(p) { return p.path === curSt.workspace; });
+          const hitProj = (cfgOptionsCache.projects || []).find(function(p) { return (p.key || p.path) === (curSt.project_key || curSt.workspace); });
           if (hitProj) {
-            cfgState.projectValue = hitProj.path;
+            cfgState.projectValue = hitProj.key || hitProj.path;
             cfgState.projectName = hitProj.name;
             cfgState.sessionCwd = hitProj.path;
-            cfgExpandedGroups[hitProj.path] = true;
+            cfgExpandedGroups[hitProj.key || hitProj.path] = true;
           }
         }
         if (curSt.session_id) {
@@ -3028,6 +3031,9 @@
     const parts = ["/codex [表单已选]"];
     const pVal = cfgState.projectValue;
     const sid = (pVal !== "__current__") ? cfgState.sessionId : "";
+    const selectedProject = (cfgOptionsCache.projects || []).find(function(p) { return (p.key || p.path) === pVal; });
+    const isRemote = selectedProject && selectedProject.projectKind === 'remote';
+    if (isRemote && selectedProject.connection.status === 'unconfigured') { alert(selectedProject.connection.message); return; }
     if (pVal === "__current__") {
       parts.push('项目="新建独立对话（不归属 Codex 项目）"');
       parts.push('会话="新建对话"');
@@ -3038,6 +3044,7 @@
     } else {
       parts.push('项目="' + (cfgState.projectName || "") + '"');
       parts.push('路径="' + pVal + '"');
+      if (isRemote) { parts.push('项目类型="remote"'); parts.push('远端路径="' + selectedProject.path + '"'); parts.push('项目Key="' + pVal + '"'); }
       if (sid) {
         parts.push('会话ID="' + sid + '"');
         if (cfgState.sessionTitle) parts.push('会话名="' + cfgState.sessionTitle + '"');
@@ -3111,13 +3118,15 @@
           lastFeedKey = "";
           poll();
         }
-      } catch (_) {}
+      } catch (err) {
+        if (isRemote) { applyingStartedAt = 0; if (applyingView) applyingView.style.display = "none"; alert(err.message); poll(); return; }
+      }
 
       let msg = parts.join(" ");
       if (syncedPayload && syncedPayload.ok) {
         msg = msg.replace("/codex [表单已选]", "/codex [表单已选] [控制台已同步]");
         if (syncedPayload.history_context) {
-          msg += "\n\n[最近历史对话上下文（共 " + (syncedPayload.history_turns || 0) + " 条，右侧控制台已完整加载）]\n" + syncedPayload.history_context;
+          msg += (isRemote ? "\n\n[远程会话说明]\n" : "\n\n[最近历史对话上下文（共 " + (syncedPayload.history_turns || 0) + " 条，右侧控制台已完整加载）]\n") + syncedPayload.history_context;
         }
         if (syncedPayload.project_memory) {
           msg += "\n\n" + syncedPayload.project_memory;

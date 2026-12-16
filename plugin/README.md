@@ -1,3 +1,5 @@
+> Current distribution: [csbijosdbn/Antigravity-with-Codex](https://github.com/csbijosdbn/Antigravity-with-Codex). Follow [INSTALL.md](../INSTALL.md) for installation and remote setup.
+
 # /codex is all you need
 
 > **Gemini (Antigravity)** 聊需求、定方案、把关 · **GPT (Codex)** 改代码、跑测试  

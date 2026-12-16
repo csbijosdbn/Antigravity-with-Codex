@@ -23,6 +23,11 @@ jobs:
           bash -n tests/test-run-codex.sh
       - name: Run docs consistency checks
         run: python3 tests/check-docs.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run remote project tests
+        run: node --test tests/remote-projects.test.mjs
       - name: Run regression tests
         run: bash tests/test-run-codex.sh
 
@@ -31,6 +36,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run remote project tests
+        run: node --test tests/remote-projects.test.mjs
       - name: Run PowerShell regression tests
         shell: pwsh
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File tests/test-run-codex.ps1

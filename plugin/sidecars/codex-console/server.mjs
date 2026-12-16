@@ -1,4 +1,5 @@
 import http from "node:http";
+import { readProjectCatalog, resolveRemoteProject } from "../../skills/codex/scripts/remote-projects.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -55,6 +56,7 @@ function readTomlDefaults() {
 function normalizeWsKey(p) {
   if (!p) return "";
   let s = String(p).trim();
+  if (s.startsWith("remote://") || (process.platform === "win32" && s.startsWith("/"))) return s;
   if (s.startsWith("file://")) {
     try {
       s = decodeURIComponent(new URL(s).pathname);
@@ -158,6 +160,10 @@ function selectStateFromStore(store, requestedWs, pinnedKey, requestedConv) {
       key,
       project_name: v.project_name || path.basename(v.workspace || key) || key,
       workspace: v.workspace || key,
+      projectKind: v.projectKind || "local",
+      project_key: v.project_key || v.ws_key || key,
+      hostId: v.hostId || "",
+      connection: v.connection || null,
       status: v.status || "ready",
       session_title: v.session_title || "",
       updated_at: v.updated_at || v.finished_at || v.started_at || 0,
@@ -235,6 +241,8 @@ function selectStateFromStore(store, requestedWs, pinnedKey, requestedConv) {
             git_diff_stat: child.git_diff_stat || e.git_diff_stat,
             summary_preview: child.summary_preview || e.summary_preview,
             events_file: child.events_file || e.events_file,
+            connection: child.connection || e.connection,
+            runner_pid: child.runner_pid,
             updated_at: Math.max(e.updated_at || 0, child.updated_at || 0),
           };
         }
@@ -673,7 +681,7 @@ function buildTranscript(state, fullMode = false) {
     }
   }
 
-  if (sessionId) {
+  if (sessionId && state.projectKind !== "remote") {
     const rolloutPath = findRolloutPath(sessionId);
     if (rolloutPath) {
       const parsed = parseRolloutFile(rolloutPath, fullMode);
@@ -805,192 +813,23 @@ function readPickerOptions(forceFresh = false) {
 
   let projects = [];
   let unassigned = [];
-  if (fs.existsSync(STATE_DB)) {
-    const pyCode = [
-      "import datetime, json, os, sqlite3, sys",
-      "sdb, codex_dir = sys.argv[1], sys.argv[2]",
-      "tpa, legacy_to_app, projectless = {}, {}, set()",
-      "gdb = os.path.join(codex_dir, '.codex-global-state.sqlite')",
-      "gjson = os.path.join(codex_dir, '.codex-global-state.json')",
-      "if os.path.exists(gdb):",
-      "  try:",
-      "    try:",
-      "      gconn = sqlite3.connect(f'file:{gdb}?mode=ro', uri=True)",
-      "      gconn.execute('SELECT 1 FROM sqlite_master LIMIT 1').fetchone()",
-      "    except sqlite3.OperationalError:",
-      "      gconn = sqlite3.connect(f'file:{gdb}?mode=ro&immutable=1', uri=True)",
-      "    gtables = {r[0] for r in gconn.execute(\"SELECT name FROM sqlite_master WHERE type='table'\").fetchall()}",
-      "    if 'settings' in gtables:",
-      "      for k, v in gconn.execute(\"SELECT key, value FROM settings WHERE key IN ('thread-project-assignments','app-server-project-id-by-legacy-project-id-by-host','projectless-thread-ids')\").fetchall():",
-      "        try: val = json.loads(v)",
-      "        except Exception: continue",
-      "        if k == 'thread-project-assignments' and isinstance(val, dict): tpa = val",
-      "        elif k == 'app-server-project-id-by-legacy-project-id-by-host' and isinstance(val, dict):",
-      "          for hm in val.values():",
-      "            if isinstance(hm, dict): legacy_to_app.update(hm)",
-      "        elif k == 'projectless-thread-ids' and isinstance(val, list): projectless = set(val)",
-      "    gconn.close()",
-      "  except Exception: pass",
-      "elif os.path.exists(gjson):",
-      "  try:",
-      "    gd = json.load(open(gjson, 'r', encoding='utf-8'))",
-      "    if isinstance(gd.get('thread-project-assignments'), dict): tpa = gd['thread-project-assignments']",
-      "    if isinstance(gd.get('app-server-project-id-by-legacy-project-id-by-host'), dict):",
-      "      for hm in gd['app-server-project-id-by-legacy-project-id-by-host'].values():",
-      "        if isinstance(hm, dict): legacy_to_app.update(hm)",
-      "    if isinstance(gd.get('projectless-thread-ids'), list): projectless = set(gd['projectless-thread-ids'])",
-      "  except Exception: pass",
-      "try:",
-      "  conn = sqlite3.connect(f'file:{sdb}?mode=ro', uri=True)",
-      "  conn.execute('SELECT 1 FROM sqlite_master LIMIT 1').fetchone()",
-      "except sqlite3.OperationalError:",
-      "  conn = sqlite3.connect(f'file:{sdb}?mode=ro&immutable=1', uri=True)",
-      "cur = conn.cursor()",
-      "tables = {r[0] for r in cur.execute(\"SELECT name FROM sqlite_master WHERE type='table'\").fetchall()}",
-      "projects = []",
-      "app_id_to_idx, legacy_id_to_idx, root_to_idx = {}, {}, {}",
-      "if {'projects','project_roots'}.issubset(tables):",
-      "  p_cols = {r[1] for r in cur.execute('PRAGMA table_info(projects)').fetchall()}",
-      "  pr_cols = {r[1] for r in cur.execute('PRAGMA table_info(project_roots)').fetchall()}",
-      "  p_ord = 'ORDER BY p.position ASC' if 'position' in p_cols else 'ORDER BY p.name ASC'",
-      "  pr_ord = 'ORDER BY pr.position ASC' if 'position' in pr_cols else ''",
-      "  meta_expr = \"COALESCE(p.metadata, '{}')\" if 'metadata' in p_cols else \"'{}'\"",
-      "  p_rows = cur.execute(f'SELECT p.id, p.name, {meta_expr} FROM projects p {p_ord}').fetchall()",
-      "  pr_rows = cur.execute(f'SELECT pr.project_id, pr.path FROM project_roots pr {pr_ord}').fetchall()",
-      "  roots_by_pid = {}",
-      "  for pid, rp in pr_rows:",
-      "    if rp: roots_by_pid.setdefault(pid, []).append(rp)",
-      "  for pid, name, meta_s in p_rows:",
-      "    rps = roots_by_pid.get(pid, [])",
-      "    if not name or not rps: continue",
-      "    idx = len(projects)",
-      "    projects.append({'name': name, 'path': rps[0], 'sessions': [], '_pos': idx, '_latest': 0})",
-      "    app_id_to_idx[pid] = idx",
-      "    try:",
-      "      lid = json.loads(meta_s or '{}').get('codex.localProjectId')",
-      "      if lid: legacy_id_to_idx[lid] = idx",
-      "    except Exception: pass",
-      "    rp0 = rps[0]",
-      "    root_to_idx[rp0.rstrip('\\\\/')] = idx",
-      "    try: root_to_idx[os.path.realpath(rp0).rstrip('\\\\/')] = idx",
-      "    except Exception: pass",
-      "for lid, aid in legacy_to_app.items():",
-      "  if aid in app_id_to_idx: legacy_id_to_idx[lid] = app_id_to_idx[aid]",
-      "has_desktop_projects = len(projects) > 0",
-      "home_raw = os.path.expanduser('~').rstrip('\\\\/')",
-      "try: home_real = os.path.realpath(home_raw).rstrip('\\\\/') if home_raw else ''",
-      "except Exception: home_real = home_raw",
-      "unassigned = []",
-      "if 'threads' in tables:",
-      "  cols = {r[1] for r in cur.execute('PRAGMA table_info(threads)').fetchall()}",
-      "  title_parts = [f\"NULLIF({c}, '')\" for c in ('name', 'title', 'preview') if c in cols]",
-      "  title_expr = f\"COALESCE({', '.join(title_parts)}, '')\" if title_parts else \"''\"",
-      "  ts_expr = 'COALESCE(NULLIF(recency_at, 0), updated_at)' if 'recency_at' in cols else 'updated_at'",
-      "  pid_expr = \"COALESCE(project_id, '')\" if 'project_id' in cols else \"''\"",
-      "  flts = []",
-      "  if 'model' in cols: flts.append(\"COALESCE(model, '') != 'codex-auto-review'\")",
-      "  if 'thread_source' in cols: flts.append(\"COALESCE(thread_source, '') NOT IN ('guardian_review', 'subagent')\")",
-      "  if 'source' in cols:",
-      "    flts.append(\"COALESCE(source, '') NOT LIKE '%subagent%'\")",
-      "    if 'name' in cols: flts.append(\"(COALESCE(source, '') != 'exec' OR COALESCE(name, '') != '')\")",
-      "    else: flts.append(\"COALESCE(source, '') != 'exec'\")",
-      "  flt_sql = ('AND ' + ' AND '.join(flts)) if flts else ''",
-      "  rows = cur.execute(f\"SELECT id, {ts_expr}, COALESCE(cwd, ''), {title_expr}, {pid_expr} FROM threads WHERE archived = 0 {flt_sql} ORDER BY {ts_expr} DESC\").fetchall()",
-      "  for sid, ts, cwd_v, title, t_pid in rows:",
-      "    pidx = -1",
-      "    a = tpa.get(sid)",
-      "    if isinstance(a, dict) and a.get('projectId'):",
-      "      if a.get('projectKind') == 'remote': continue",
-      "      pidx = legacy_id_to_idx.get(a['projectId'], app_id_to_idx.get(a['projectId'], -1))",
-      "    if pidx < 0 and t_pid:",
-      "      pidx = app_id_to_idx.get(t_pid, legacy_id_to_idx.get(t_pid, -1))",
-      "    if pidx < 0 and sid not in projectless:",
-      "      n1 = (cwd_v or '').rstrip('\\\\/')",
-      "      try: n2 = os.path.realpath(cwd_v).rstrip('\\\\/') if cwd_v else ''",
-      "      except Exception: n2 = n1",
-      "      pidx = root_to_idx.get(n1, root_to_idx.get(n2, -1))",
-      "      if pidx < 0 and (not has_desktop_projects) and n1 and n1 not in ('/', home_raw, home_real) and n2 not in ('/', home_raw, home_real):",
-      "        pname = os.path.basename(n1) or n1",
-      "        if pname and not pname.endswith(':'):",
-      "          pidx = len(projects)",
-      "          projects.append({'name': pname, 'path': n1, 'sessions': [], '_pos': pidx, '_latest': 0})",
-      "          root_to_idx[n1] = pidx",
-      "          if n2: root_to_idx[n2] = pidx",
-      "    dt = datetime.datetime.fromtimestamp(ts).strftime('%m-%d %H:%M') if isinstance(ts, (int, float)) and ts > 0 else ''",
-      "    item = {'id': sid, 'time': dt, 'cwd': cwd_v or '', 'title': ' '.join(str(title or '').split())[:64] or sid[:12]}",
-      "    if pidx >= 0:",
-      "      projects[pidx]['sessions'].append(item)",
-      "      if isinstance(ts, (int, float)) and ts > projects[pidx]['_latest']:",
-      "        projects[pidx]['_latest'] = ts",
-      "    elif len(unassigned) < 500:",
-      "      unassigned.append(item)",
-      "projects.sort(key=lambda p: (-(p['_latest'] or 0), p['_pos']))",
-      "for p in projects:",
-      "  p.pop('_pos', None)",
-      "  p.pop('_latest', None)",
-      "conn.close()",
-      "print(json.dumps({'projects': projects, 'unassigned': unassigned}, ensure_ascii=False))",
-    ].join("\n");
-    for (const pyBin of (process.platform === "win32" ? ["python", "python3"] : ["python3", "/usr/bin/python3"])) {
-      try {
-        const res = execFileSync(pyBin, ["-c", pyCode, STATE_DB, CODEX_DIR], { encoding: "utf8", timeout: 4000, cwd: os.homedir() });
-        const parsed = JSON.parse(res.trim() || "{}");
-        projects = Array.isArray(parsed.projects) ? parsed.projects : [];
-        unassigned = Array.isArray(parsed.unassigned) ? parsed.unassigned : [];
-        break;
-      } catch {}
-    }
-  }
-  cachedOptionsData = { defaults, models: models.slice(0, 8), efforts, projects, unassigned };
+  let warnings = [];
+  try { ({ projects, unassigned, warnings } = readProjectCatalog(CODEX_DIR)); }
+  catch (err) { return { defaults, models, efforts, projects, unassigned, error: err.message }; }
+  cachedOptionsData = { defaults, models: models.slice(0, 8), efforts, projects, unassigned, warnings };
   cachedOptionsAt = now;
   return cachedOptionsData;
 }
 
 function readPickerSessions(workspacePath, modeFlag) {
-  if (!fs.existsSync(STATE_DB)) return { sessions: [] };
-  const mode = (modeFlag === "unassigned") ? "unassigned" : ((modeFlag === "1" || modeFlag === "true" || !workspacePath) ? "all" : "ws");
-  const pyCode = [
-    "import datetime, json, os, sqlite3, sys",
-    "db, ws, mode = sys.argv[1], sys.argv[2], sys.argv[3]",
-    "try:",
-    "  conn = sqlite3.connect(f'file:{db}?mode=ro', uri=True)",
-    "  conn.execute('SELECT 1 FROM sqlite_master LIMIT 1').fetchone()",
-    "except sqlite3.OperationalError:",
-    "  conn = sqlite3.connect(f'file:{db}?mode=ro&immutable=1', uri=True)",
-    "cur = conn.cursor()",
-    "tables = {r[0] for r in cur.execute(\"SELECT name FROM sqlite_master WHERE type='table'\").fetchall()}",
-    "if 'threads' not in tables: conn.close(); print('[]'); sys.exit(0)",
-    "cols = {r[1] for r in cur.execute('PRAGMA table_info(threads)').fetchall()}",
-    "title_parts = [f\"NULLIF({c}, '')\" for c in ('name', 'title', 'preview') if c in cols]",
-    "title_expr = f\"COALESCE({', '.join(title_parts)}, '')\" if title_parts else \"''\"",
-    "ts_expr = 'COALESCE(NULLIF(recency_at, 0), updated_at)' if 'recency_at' in cols else 'updated_at'",
-    "m_flt = \"AND COALESCE(model, '') != 'codex-auto-review'\" if 'model' in cols else ''",
-    "if mode == 'unassigned':",
-    "  proj_paths = set()",
-    "  if 'project_roots' in tables:",
-    "    for r in cur.execute('SELECT path FROM project_roots').fetchall():",
-    "      if r and r[0]: proj_paths.add(r[0].rstrip('\\\\/')); proj_paths.add(os.path.realpath(r[0]).rstrip('\\\\/'))",
-    "  all_r = cur.execute(f\"SELECT id, {ts_expr}, COALESCE(cwd, ''), {title_expr} FROM threads WHERE archived = 0 {m_flt} ORDER BY {ts_expr} DESC\").fetchall()",
-    "  rows = [x for x in all_r if (x[2] or '').rstrip('\\\\/') not in proj_paths and (os.path.realpath(x[2]).rstrip('\\\\/') if x[2] else '') not in proj_paths][:500]",
-    "elif mode == 'all':",
-    "  rows = cur.execute(f\"SELECT id, {ts_expr}, COALESCE(cwd, ''), {title_expr} FROM threads WHERE archived = 0 {m_flt} ORDER BY {ts_expr} DESC LIMIT 500\").fetchall()",
-    "else:",
-    "  norm = os.path.realpath(ws).rstrip('\\\\/')",
-    "  rows = cur.execute(f\"SELECT id, {ts_expr}, COALESCE(cwd, ''), {title_expr} FROM threads WHERE archived = 0 {m_flt} AND (rtrim(rtrim(cwd, '/'), '\\\\') = ? OR rtrim(rtrim(cwd, '/'), '\\\\') = ?) ORDER BY {ts_expr} DESC LIMIT 500\", (ws.rstrip('\\\\/'), norm)).fetchall()",
-    "conn.close()",
-    "out = []",
-    "for sid, ts, cwd_v, title in rows:",
-    "  dt = datetime.datetime.fromtimestamp(ts).strftime('%m-%d %H:%M') if isinstance(ts, (int, float)) and ts > 0 else ''",
-    "  out.append({'id': sid, 'time': dt, 'cwd': cwd_v or '', 'title': ' '.join(str(title or '').split())[:64] or sid[:12]})",
-    "print(json.dumps(out, ensure_ascii=False))",
-  ].join("\n");
-  for (const pyBin of (process.platform === "win32" ? ["python", "python3"] : ["python3", "/usr/bin/python3"])) {
-    try {
-      const res = execFileSync(pyBin, ["-c", pyCode, STATE_DB, workspacePath || "", mode], { encoding: "utf8", timeout: 3000, cwd: os.homedir() });
-      return { sessions: JSON.parse(res.trim() || "[]") };
-    } catch {}
+  const catalog = readPickerOptions();
+  if (catalog.error) return { sessions: [], error: catalog.error };
+  if (modeFlag === "unassigned") return { sessions: catalog.unassigned };
+  if (modeFlag === "1" || modeFlag === "true" || !workspacePath) {
+    return { sessions: [...catalog.projects.flatMap(p => p.sessions), ...catalog.unassigned].sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0)).slice(0, 500) };
   }
-  return { sessions: [] };
+  const project = catalog.projects.find(p => p.key === workspacePath || (p.projectKind !== "remote" && normalizeWsKey(p.path) === normalizeWsKey(workspacePath)));
+  return { sessions: project?.sessions || [], cached: project?.projectKind === "remote" };
 }
 
 function renameSessionInDb(sessionId, newTitle) {
@@ -1028,7 +867,7 @@ function renameSessionInDb(sessionId, newTitle) {
 
 function syncPendingCustomTitle(store, selectedKey, state) {
   try {
-    if (!selectedKey || !state || !state.session_id || !state.custom_title) return;
+    if (!selectedKey || !state || state.projectKind === "remote" || !state.session_id || !state.custom_title) return;
     if (state.custom_title_synced_sid === state.session_id) return;
     const dbRes = renameSessionInDb(state.session_id, state.custom_title);
     if (dbRes.ok && dbRes.updated > 0) {
@@ -1259,14 +1098,14 @@ async function getCodexQuota(forceRefresh = false) {
 
 async function buildPayload(req) {
   const { workspace, key, conv, full } = extractQueryParams(req);
-  const auth = await checkCodexAuth();
-  const quotaRes = await getCodexQuota(false);
-  const quota = quotaRes.quota;
   const defaults = readTomlDefaults();
   const store = readStatusStore();
   const selected = selectStateFromStore(store, workspace, key, conv);
+  const remote = selected.state?.projectKind === "remote";
+  const auth = remote ? { loggedIn: null, text: "远端认证由 SSH 内的 Codex 验证；本机登录状态不适用" } : await checkCodexAuth();
+  const quota = remote ? null : (await getCodexQuota(false)).quota;
   syncPendingCustomTitle(store, selected.selectedKey, selected.state);
-  if (selected.state && selected.state.workspace) {
+  if (selected.state && selected.state.workspace && selected.state.projectKind !== "remote") {
     const stWsNorm = normalizeWsKey(selected.state.workspace);
     const curName = String(selected.state.project_name || "").trim();
     const baseName = path.basename(stWsNorm || selected.state.workspace);
@@ -1316,7 +1155,11 @@ function isEntryActivelyRunning(key, entry, now) {
   if (entry.status !== "running" && entry.status !== "stopping") return false;
   const pid = resolveEntryPid(key, entry);
   if (pid > 1 && pid !== process.pid && !isProcessAlive(pid)) {
-    entry.status = "cancelled";
+    entry.status = entry.projectKind === "remote" ? "error" : "cancelled";
+    if (entry.projectKind === "remote") {
+      entry.connection = { status: "unknown", message: "本机 SSH 执行器已退出，远端任务状态未知，请在远端确认。" };
+      entry.summary_preview = entry.connection.message;
+    }
     entry.runner_pid = null;
     entry.finished_at = now;
     entry.updated_at = now;
@@ -1676,7 +1519,11 @@ function bindConversation(params) {
   try {
     const conv = String(params.conv || "").trim();
     const wsRaw = String(params.workspace || "").trim();
-    const normWs = normalizeWsKey(wsRaw);
+    const remoteProject = wsRaw.startsWith("remote://") ? resolveRemoteProject(wsRaw, CODEX_DIR) : null;
+    if (!remoteProject && process.platform === "win32" && wsRaw.startsWith("/") && readPickerOptions().projects.some(p => p.projectKind === "remote" && p.path === wsRaw)) {
+      throw new Error("请用远程项目 key 绑定，不能用远端路径作为本地目录");
+    }
+    const normWs = remoteProject ? remoteProject.key : normalizeWsKey(wsRaw);
     const targetKey = conv || normWs;
     if (!targetKey) {
       return { ok: false, error: "Missing conversation id or workspace" };
@@ -1688,10 +1535,10 @@ function bindConversation(params) {
     const tier = isAgOnly ? "" : (String(params.tier || "").trim() || defaults.tier || "priority");
     const sessionId = String(params.session_id || "").trim();
     const sessionTitle = String(params.session_title || "").trim();
-    const project = String(params.project || "").trim() || (normWs ? path.basename(normWs) : "当前工作区");
+    const project = String(params.project || "").trim() || remoteProject?.name || (normWs ? path.basename(normWs) : "当前工作区");
     const bindingId = "bind-" + Date.now() + "-" + process.pid;
-    const hist = extractCompactHistoryContext(sessionId, { workspace: normWs || wsRaw, isAgyOnly: isAgOnly });
-    const projectMemory = extractProjectCrossSessionMemory(normWs || wsRaw, sessionId);
+    const hist = remoteProject ? { turns: 0, context: "远端历史正文未导入；resume 将由远端 Codex 读取该会话。" } : extractCompactHistoryContext(sessionId, { workspace: normWs || wsRaw, isAgyOnly: isAgOnly });
+    const projectMemory = remoteProject ? "" : extractProjectCrossSessionMemory(normWs || wsRaw, sessionId);
 
     return mutateStatusStore((store) => {
       const runs = store.runs;
@@ -1703,7 +1550,13 @@ function bindConversation(params) {
       runs[targetKey] = {
         status: "ready",
         mode: sessionId ? "resume" : "locked",
-        workspace: normWs || wsRaw,
+        projectKind: remoteProject ? "remote" : "local",
+        project_key: remoteProject ? remoteProject.key : normWs,
+        project_id: remoteProject?.id || "",
+        hostId: remoteProject?.hostId || "",
+        remote_target: remoteProject?.remote.target || "",
+        connection: remoteProject?.connection || null,
+        workspace: remoteProject ? remoteProject.path : (normWs || wsRaw),
         ws_key: normWs || wsRaw,
         project,
         project_name: project,
@@ -1777,7 +1630,7 @@ function renameConversation(params) {
           ok: true,
           key: targetKey,
           title: newTitle,
-          targetSid: String(entry.session_id || "").trim(),
+          targetSid: entry.projectKind === "remote" ? "" : String(entry.session_id || "").trim(),
         },
       };
     });
@@ -1886,6 +1739,9 @@ function stopRunningTask(params) {
       return { ok: false, notFound: true, error: "No running Codex task found" };
     }
 
+    if (initRuns[runKey].projectKind === "remote") {
+      return { ok: false, error: "SSH 执行不能仅凭本机进程退出确认远端已停止。请在远端终端停止 Codex；控制台会在 SSH 返回后更新状态。" };
+    }
     const pid = resolveEntryPid(runKey, initRuns[runKey]);
     const idCheck = verifyRunnerProcessIdentity(pid);
     if (idCheck.dead) {
@@ -1983,6 +1839,9 @@ function stopRunningTask(params) {
 const MAX_DIFF_BYTES = 131072;
 
 function getWorkspaceDiff(workspaceParam) {
+  if (String(workspaceParam).startsWith("remote://") || (process.platform === "win32" && readPickerOptions().projects.some(p => p.projectKind === "remote" && p.path === workspaceParam))) {
+    return { ok: false, isGit: false, error: "远程项目不读取本机 Git Diff；请在远端任务中请求 git diff。" };
+  }
   const ws = normalizeWsKey(workspaceParam);
   if (!ws || !fs.existsSync(ws)) {
     return { ok: false, isGit: false, error: "Workspace directory not found" };
